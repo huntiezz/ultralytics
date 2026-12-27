@@ -1,0 +1,44 @@
+name: Coco8 extraction recovery proof
+
+on:
+  push:
+    branches: [ci/coco8-recovery-final-proof]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      YOLO_AUTOINSTALL: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 3
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install package and CPU dependencies
+        run: |
+          python -m pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --no-cache-dir -e . pytest
+      - name: Compare original and repaired dataset loading
+        run: |
+          cp ultralytics/data/utils.py "$RUNNER_TEMP/patched-data-utils.py"
+          git show HEAD~2:ultralytics/data/utils.py > ultralytics/data/utils.py
+          python .github/scripts/coco8_recovery_probe.py --expect-missing
+          cp "$RUNNER_TEMP/patched-data-utils.py" ultralytics/data/utils.py
+          python .github/scripts/coco8_recovery_probe.py --expect-recovered
+      - name: Run the focused regression before and after the fix
+        run: |
+          cp ultralytics/data/utils.py "$RUNNER_TEMP/patched-data-utils.py"
+          git show HEAD~2:ultralytics/data/utils.py > ultralytics/data/utils.py
+          if python -m pytest -q -o addopts="" tests/test_python.py::test_check_det_dataset_repairs_partial_zip; then
+            echo "Regression unexpectedly passed on the original code"
+            exit 1
+          fi
+          cp "$RUNNER_TEMP/patched-data-utils.py" ultralytics/data/utils.py
+          python -m pytest -q -o addopts="" tests/test_python.py::test_check_det_dataset_repairs_partial_zip
